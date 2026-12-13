@@ -9,7 +9,9 @@ import { Scorer, BOS } from "./scorer.js";
 import { Corrector, splitSentences, UNIT_G } from "./corrector.js";
 
 const PARTIAL = new RegExp(`[${LETTERS}'-]+$`, "u");
-const WORDLIKE = new RegExp(`^[${LETTERS}'-]+$`, "u");
+const WORDLIKE = new RegExp(`^[${LETTERS}'-]*[${LETTERS}][${LETTERS}'-]*$`, "u");  // at least one letter
+const SENTENCE_START = /(^|[.!?…]\s+)$/u;
+const capitalize = (w) => w.charAt(0).toUpperCase() + w.slice(1);
 
 async function fetchText(url) {
   const r = await fetch(url);
@@ -136,7 +138,8 @@ class Suggester {
     const words = [], seen = new Set();
     seqs.map((s, j) => [score[j], s]).sort((x, y) => y[0] - x[0]).forEach(([, s]) => {
       const w = this.scorer.sp.decode(s).trim();
-      if (w && !seen.has(w.toLowerCase())) { seen.add(w.toLowerCase()); words.push(w); }
+      const one = w.length === 1 && !"aàyô".includes(w.toLowerCase());  // a stray letter (c of c'est)
+      if (w && !one && !seen.has(w.toLowerCase())) { seen.add(w.toLowerCase()); words.push(w); }
     });
     return words.slice(0, k);
   }
@@ -153,9 +156,11 @@ export class Engine {
   }
 
   /** onProgress(loaded, total) for the model download (45 MB, cached after the first visit). */
-  static async create(ort, base, onProgress = () => {}) {
+  static async create(ort, base, onProgress = () => {}, onStage = () => {}) {
+    onStage("Chargement des dictionnaires…");
     const data = await loadData(base);
     const model = await fetchModel(`${base}/model.int8.onnx`, data.meta.sha256, onProgress);
+    onStage("Préparation du modèle…");
     const session = await ort.InferenceSession.create(model, { executionProviders: ["wasm"], graphOptimizationLevel: "all" });
     return new Engine(ort, session, data);
   }
@@ -204,7 +209,10 @@ export class Engine {
     const fixedDone = corrected.join("");
     let suggestions;
     if (partial) suggestions = await this.suggester.complete(fixedDone, partial);
-    else suggestions = fixedDone.trim() ? await this.suggester.nextWords(fixedDone) : ["Je", "Bonjour", "Salut"];
+    else {
+      suggestions = fixedDone.trim() ? await this.suggester.nextWords(fixedDone) : ["Je", "Bonjour", "Salut"];
+      if (SENTENCE_START.test(fixedDone)) suggestions = suggestions.map(capitalize);
+    }
     return {
       corrected: fixedDone + partial,
       segments: diffSegments(done, fixedDone).concat([{ text: partial }]),

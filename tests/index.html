@@ -27,7 +27,10 @@ function section(name, total, fails, extra = {}) {
 
 try {
   ort.env.wasm.wasmPaths = new URL("../vendor/ort/", location.href).href;
-  ort.env.wasm.numThreads = 1;
+  const params = new URLSearchParams(location.search);
+  ort.env.wasm.numThreads = +(params.get("threads") || (self.crossOriginIsolated ? 4 : 1));
+  res.threads = ort.env.wasm.numThreads;
+  const limit = +(params.get("limit") || 1e9);
   const t0 = performance.now();
   const data = await loadData("../data");
   res.load_ms = Math.round(performance.now() - t0);
@@ -73,7 +76,7 @@ try {
     const scorer = new Scorer(ort, session, tokenizer, meta);
     const sc = await get("scores");
     const dp = [], dc = [];
-    for (const [s, plain, cond] of sc) {
+    for (const [s, plain, cond] of sc.slice(0, limit)) {
       const eos = SENT_END.test(s);
       dp.push(Math.abs((await scorer.logprob([s], { eos }))[0] - plain));
       dc.push(Math.abs((await scorer.logprob([s], { eos, typed: s }))[0] - cond));
@@ -82,7 +85,7 @@ try {
     res.scores = { plain: stats(dp), cond: stats(dc) };
     log(`scores |diff| plain ${JSON.stringify(res.scores.plain)} cond ${JSON.stringify(res.scores.cond)}`);
 
-    const full = await get("corrections");
+    const full = (await get("corrections")).slice(0, limit);
     const ffails = [], nearTies = [], times = [];
     const strip = (xs) => xs.map((x) => [x.from, x.to, x.kind]);
     let tokens0 = scorer.tokens;

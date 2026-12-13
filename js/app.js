@@ -133,7 +133,8 @@ async function send() {
     // Like a keyboard: after a space or punctuation, replace the text with its correction.
     if (st.auto && /[\s.,!?;:]$/.test(lastKey) && res.corrected !== text && atEnd) {
       const changed = res.segments.filter((s) => s.from !== undefined).pop();
-      undo = { text, word: changed ? changed.from.trim() : "", locks: locks.slice(), ranges: changedRanges(res.segments, "from") };
+      undo = { text, after: res.corrected, word: changed ? changed.from.trim() : "", locks: locks.slice(),
+               ranges: changedRanges(res.segments, "from") };
       input.value = res.corrected;
       locks.push(...wordsIn(res.corrected, changedRanges(res.segments, "to")));
       input.setSelectionRange(input.value.length, input.value.length);
@@ -237,7 +238,8 @@ async function addItem(text) {
   renderReport();
   $("reportPanel").open = true;
 }
-$("addCurrent").onclick = () => addItem(undo ? undo.text : input.value);  // before the last autocorrection, if any
+// right after an autocorrection, report what was typed before it
+$("addCurrent").onclick = () => addItem(undo && input.value === undo.after ? undo.text : input.value);
 $("addEmpty").onclick = () => addItem("");
 $("clearReport").onclick = () => {
   if (!confirm("Vider le rapport ?")) return;
@@ -289,11 +291,13 @@ async function start() {
   $("status").textContent = "chargement…";
   try {
     ort.env.wasm.wasmPaths = new URL("../vendor/ort/", import.meta.url).href;
-    ort.env.wasm.numThreads = 1;  // GitHub Pages cannot send the headers threads need
+    // threads need cross-origin isolation (coi-serviceworker.js adds the headers on GitHub Pages)
+    const forced = +new URLSearchParams(location.search).get("threads");  // ?threads=1 to compare
+    ort.env.wasm.numThreads = forced || (self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1);
     engine = await Engine.create(ort, new URL("../data", import.meta.url).href, (loaded, total) => {
       $("loadingBar").value = Math.min(1, loaded / total);
       $("loadingText").textContent = `Chargement du modèle : ${Math.round(loaded / 1e6)} / ${Math.round(total / 1e6)} Mo…`;
-    });
+    }, (stage) => { $("loadingText").textContent = stage; });
     $("loading").hidden = true;
     input.disabled = false;
     input.focus();
@@ -306,4 +310,6 @@ async function start() {
     $("status").textContent = "erreur";
   }
 }
+const t0 = performance.now();
 start();
+if (new URLSearchParams(location.search).has("selftest")) import("../tests/selftest.js").then((m) => m.run(t0));
