@@ -1,0 +1,13 @@
+Huardboard fr-CA language model weights
+
+Copyright (c) 2026 sky0matic (Huardboard)
+
+These model weights (model.*.onnx) are licensed under the Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 International License (CC BY-NC-SA 4.0):
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+You may share and adapt them for non-commercial purposes, with attribution, and you must
+distribute your contributions under the same license. Commercial use is not permitted.
+
+The tokenizer and the code that runs the model are distributed with the keyboard under
+GPL-3.0.

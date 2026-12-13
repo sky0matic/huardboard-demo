@@ -1,0 +1,9 @@
+noun_gender.tsv (French noun genders) and words.txt (French written forms), derived from:
+- Lexique 3.83, New, B., Pallier, C. et al., http://www.lexique.org, CC BY-SA 4.0.
+- Wiktionnaire (fr.wiktionary.org) contributors, via the kaikki.org wiktextract export
+  (Ylonen, T., "Wiktextract", LREC 2022), CC BY-SA 4.0.
+Changes: merged, reduced to noun forms and their genders (m, f, or mf for both);
+words.txt is the list of Lexique 3 written forms.
+These files are licensed under CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/
+
+In this demo: data/words.txt.gz (words.txt) and data/noun_dict.tsv.gz (noun_gender.tsv).

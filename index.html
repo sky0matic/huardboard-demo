@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="fr-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Huardboard · démo du correcteur</title>
+<meta name="description" content="Correcteur québécois qui comprend le sens de la phrase. Tout tourne dans ton navigateur.">
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #6b7385; --line: #dde1e8;
+    --accent: #1f6feb; --fix: #127a3a; --fix-bg: #e3f5e9; --chip: #eef1f6; --warn: #9a6700;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151b; --panel: #1b2029; --text: #e6e9ef; --muted: #8b93a5; --line: #2c3340;
+      --accent: #58a6ff; --fix: #56d38a; --fix-bg: #183224; --chip: #252c38; --warn: #d29922;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  h1 { font-size: 1.15rem; margin: 0; }
+  h2 { font-size: 1rem; margin: 0; }
+  a { color: var(--accent); }
+  .muted { color: var(--muted); font-size: 0.85rem; }
+  .intro { margin: 0; font-size: 0.92rem; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 6px; }
+  textarea, input[type=text] {
+    width: 100%; border: 0; outline: none; background: transparent; color: var(--text); font: inherit;
+  }
+  #input { min-height: 7.5em; resize: vertical; font-size: 1.1rem; }
+  #suggestions { display: flex; gap: 6px; min-height: 40px; }
+  .chip {
+    flex: 1; border: 0; border-radius: 10px; padding: 9px 6px; background: var(--chip); color: var(--text);
+    font: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .chip.undo { flex: 0 0 auto; color: var(--accent); }
+  .chip.hint { flex: 0 0 auto; color: var(--fix); background: var(--fix-bg); }
+  #corrected { font-size: 1.1rem; white-space: pre-wrap; word-wrap: break-word; min-height: 1.5em; }
+  .fix {
+    background: var(--fix-bg); color: var(--fix); border-radius: 4px; padding: 0 2px; cursor: help;
+    text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px;
+  }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+  .controls label { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; }
+  select, button.btn {
+    border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 8px;
+    padding: 6px 10px; font: inherit; font-size: 0.9rem; cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #edits { font-size: 0.85rem; color: var(--muted); margin: 0; padding-left: 18px; }
+  #error { color: #d1242f; font-size: 0.85rem; }
+  #loading { font-size: 0.92rem; }
+  progress { width: 100%; }
+  details > summary { cursor: pointer; font-weight: 600; }
+  .report-item { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; display: grid; gap: 6px; }
+  .report-item .field { display: grid; gap: 2px; }
+  .report-item .field span { font-size: 0.78rem; color: var(--muted); }
+  .report-item textarea, .report-item input[type=text] {
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; min-height: 2.4em; resize: vertical;
+  }
+  .report-item .model { white-space: pre-wrap; font-size: 0.92rem; background: var(--chip); border-radius: 8px; padding: 6px 8px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .warn { color: var(--warn); font-size: 0.85rem; }
+  footer { font-size: 0.8rem; color: var(--muted); padding-bottom: 24px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Huardboard · démo</h1>
+    <span class="muted" id="status">…</span>
+  </header>
+  <p class="intro">Un correcteur pour le français québécois qui comprend le sens de la phrase
+    (<i>la / l'a / là</i>, <i>a / à</i>, <i>-é / -er</i>, accents…). Le modèle tourne
+    <b>dans ton navigateur</b> : rien de ce que tu écris ne quitte ton appareil.
+    Il fera partie d'un clavier Android libre.</p>
+
+  <div id="loading" class="panel">
+    <div id="loadingText">Chargement du modèle (45 Mo, seulement la première fois)…</div>
+    <progress id="loadingBar" max="1" value="0"></progress>
+  </div>
+
+  <div id="suggestions" aria-label="Suggestions"></div>
+
+  <div class="panel">
+    <!-- Ask the phone's own keyboard not to correct, complete or capitalize: only our model acts. -->
+    <textarea id="input" placeholder="Écris ici…" autocomplete="off" autocorrect="off" autocapitalize="off"
+              spellcheck="false" data-gramm="false" data-enable-grammarly="false" inputmode="text"
+              enterkeyhint="enter" aria-label="Texte" disabled></textarea>
+  </div>
+
+  <div class="panel">
+    <div class="label">Corrigé (touche un mot en vert pour voir ce qui était écrit)</div>
+    <div id="corrected"></div>
+    <ul id="edits"></ul>
+  </div>
+
+  <div class="controls">
+    <label><input type="checkbox" id="auto" checked> Corriger à l'espace</label>
+    <label>Prudence <input type="range" id="margin" min="1" max="8" step="0.5" value="3">
+      <span id="marginVal">3</span></label>
+    <label>Je suis
+      <select id="gender" aria-label="Genre de la personne qui écrit, pour l'accord avec je">
+        <option value="">non précisé</option>
+        <option value="m">un homme</option>
+        <option value="f">une femme</option>
+        <option value="nb">non binaire</option>
+      </select></label>
+    <label>Accord inclusif
+      <select id="style" aria-label="Accord écrit pour une personne non binaire">
+        <option value="keep">garder ce que j'écris</option>
+        <option value="median">point médian (venu·e)</option>
+        <option value="paren">parenthèses, OQLF (venu(e))</option>
+      </select></label>
+    <label>Familiarités québécoises
+      <select id="quebec" aria-label="Formes familières québécoises : permettre, suggérer ou corriger">
+        <option value="allow">permettre (chu, icitte)</option>
+        <option value="suggest">suggérer la forme standard</option>
+        <option value="fix">corriger (je suis, ici)</option>
+      </select></label>
+    <button class="btn" id="copy" type="button">Copier</button>
+    <button class="btn" id="clear" type="button">Effacer</button>
+  </div>
+  <div id="error"></div>
+
+  <details class="panel" id="reportPanel">
+    <summary>Signaler des problèmes <span id="reportCount" class="muted"></span></summary>
+    <p class="muted">Une correction erronée, une erreur oubliée, une phrase brisée ? Ajoute un ou
+      plusieurs cas, puis envoie-les d'un coup : un seul rapport (issue) GitHub est créé avec tes
+      réglages. Il faut un compte GitHub. <b>Le rapport est public</b> : n'y mets rien de personnel.</p>
+    <div class="row">
+      <button class="btn" id="addCurrent" type="button">＋ Ajouter le texte actuel</button>
+      <button class="btn" id="addEmpty" type="button">＋ Cas vide</button>
+    </div>
+    <div id="reportItems"></div>
+    <div class="row" style="margin-top: 12px">
+      <button class="btn primary" id="sendReport" type="button" disabled>Envoyer sur GitHub</button>
+      <button class="btn" id="clearReport" type="button" disabled>Vider le rapport</button>
+    </div>
+    <div id="reportMsg" class="warn"></div>
+  </details>
+
+  <footer>
+    Code : <a href="LICENSE">GPL-3.0</a> · modèle : <a href="MODEL_LICENSE.txt">CC BY-NC-SA 4.0</a>
+    (aucun usage commercial) · dictionnaires tirés de Lexique 3 et du Wiktionnaire :
+    <a href="DATA_LICENSE.txt">CC BY-SA</a> · moteur : onnxruntime-web (MIT).
+    <span id="version"></span>
+  </footer>
+</main>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

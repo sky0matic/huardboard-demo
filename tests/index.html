@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Huardboard demo: parity tests</title></head>
+<body>
+<pre id="log">running…</pre>
+<script type="module">
+// Checks the JavaScript port against the Python pipeline on the reference cases that
+// `frca web --cases` writes to tests/cases/. ?quick=1 skips the model-based checks.
+import * as ort from "../vendor/ort/ort.wasm.min.mjs";
+import { loadData, diffSegments } from "../js/engine.js";
+import { phon } from "../js/lexicon.js";
+import { stripAccents } from "../js/util.js";
+import { candidates, Corrector, splitSentences, lmView, protectedSpans, SENT_END } from "../js/corrector.js";
+import { Scorer } from "../js/scorer.js";
+
+const quick = new URLSearchParams(location.search).has("quick");
+const log = (s) => { document.getElementById("log").textContent += "\n" + s; };
+const get = (n) => fetch(`cases/${n}.json`).then((r) => r.json());
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const res = { ok: true, sections: {} };
+
+function section(name, total, fails, extra = {}) {
+  res.sections[name] = { total, failed: fails.length, examples: fails.slice(0, 12), ...extra };
+  if (fails.length) res.ok = false;
+  log(`${name}: ${total - fails.length}/${total}`);
+}
+
+try {
+  ort.env.wasm.wasmPaths = new URL("../vendor/ort/", location.href).href;
+  ort.env.wasm.numThreads = 1;
+  const t0 = performance.now();
+  const data = await loadData("../data");
+  res.load_ms = Math.round(performance.now() - t0);
+  const { lex, tokenizer, meta } = data;
+
+  const tok = await get("tokenizer");
+  section("tokenizer", tok.length, tok.filter(([t, ids]) => !eq(tokenizer.encode(t), ids))
+    .map(([t, ids]) => ({ t, want: ids, got: tokenizer.encode(t) })));
+
+  const fn = await get("functions");
+  section("phon", fn.phon.length, fn.phon.filter(([w, k]) => phon(w) !== k).map(([w, k]) => [w, k, phon(w)]));
+  section("strip_accents", fn.strip_accents.length, fn.strip_accents.filter(([w, k]) => stripAccents(w) !== k));
+  section("is_nonword", fn.is_nonword.length, fn.is_nonword.filter(([w, k]) => lex.isNonword(w) !== k));
+  section("sounds_like", fn.sounds_like.length, fn.sounds_like.filter(([w, k]) => !eq([...new Set(lex.soundsLike(w))].sort(), k))
+    .map(([w, k]) => [w, k, [...new Set(lex.soundsLike(w))].sort()]));
+  section("split_sentences", fn.split_sentences.length, fn.split_sentences.filter(([t, k]) => !eq(splitSentences(t), k))
+    .map(([t, k]) => [t, k, splitSentences(t)]));
+  section("lm_view", fn.lm_view.length, fn.lm_view.filter(([t, k]) => lmView(t) !== k));
+  section("protected", fn.protected.length, fn.protected.filter(([t, k]) => !eq(protectedSpans(lex, t), k))
+    .map(([t, k]) => [t, k, protectedSpans(lex, t)]));
+  section("diff", fn.diff.length, fn.diff.filter(([a, b, k]) => !eq(diffSegments(a, b), k)));
+
+  const opts = ([g, s, q]) => ({ writerGender: g, inclusiveStyle: s, quebecMode: q });
+  const cands = await get("candidates");
+  const t1 = performance.now();
+  const cfails = [];
+  for (const [t, st, want] of cands) {
+    // offsets in code points, as Python counts them (JS counts 😀 as 2 UTF-16 units)
+    const cp = (i) => [...t.slice(0, i)].length;
+    const got = candidates(lex, t, opts(st)).map((c) => [cp(c.start), cp(c.end), c.text, c.kind, c.suggestOnly, c.scoreAs]);
+    if (!eq(got, want)) {
+      const ws = new Set(want.map((x) => JSON.stringify(x))), gs = new Set(got.map((x) => JSON.stringify(x)));
+      cfails.push({ t, st, missing: want.filter((x) => !gs.has(JSON.stringify(x))), extra: got.filter((x) => !ws.has(JSON.stringify(x))),
+        sameSetOtherOrder: ws.size === gs.size && [...ws].every((x) => gs.has(x)) });
+    }
+  }
+  section("candidates", cands.length, cfails, { ms_per_sentence: +((performance.now() - t1) / cands.length).toFixed(2) });
+
+  if (!quick) {
+    const t2 = performance.now();
+    const session = await ort.InferenceSession.create("../data/model.int8.onnx", { executionProviders: ["wasm"] });
+    res.model_load_ms = Math.round(performance.now() - t2);
+    const scorer = new Scorer(ort, session, tokenizer, meta);
+    const sc = await get("scores");
+    const dp = [], dc = [];
+    for (const [s, plain, cond] of sc) {
+      const eos = SENT_END.test(s);
+      dp.push(Math.abs((await scorer.logprob([s], { eos }))[0] - plain));
+      dc.push(Math.abs((await scorer.logprob([s], { eos, typed: s }))[0] - cond));
+    }
+    const stats = (d) => ({ mean: +(d.reduce((a, b) => a + b, 0) / d.length).toFixed(4), max: +Math.max(...d).toFixed(4) });
+    res.scores = { plain: stats(dp), cond: stats(dc) };
+    log(`scores |diff| plain ${JSON.stringify(res.scores.plain)} cond ${JSON.stringify(res.scores.cond)}`);
+
+    const full = await get("corrections");
+    const ffails = [], nearTies = [], times = [];
+    const strip = (xs) => xs.map((x) => [x.from, x.to, x.kind]);
+    let tokens0 = scorer.tokens;
+    for (const [t, st, text, edits, sugg] of full) {
+      const ts = performance.now();
+      const c = await new Corrector(scorer, lex, { margin: 3.0, ...opts(st) }).correct(t);
+      times.push(performance.now() - ts);
+      const sameSet = (x, y) => eq(strip(x).map(String).sort(), strip(y).map(String).sort());
+      if (c.text !== text || !sameSet(c.edits, edits) || !sameSet(c.suggestions, sugg)) {
+        // native ONNX Runtime and wasm differ by ~0.1 nat: a gain within 0.3 of the margin may tip either way
+        const gains = [...edits, ...c.edits, ...sugg, ...c.suggestions].map((x) => x.gain);
+        const nearTie = gains.some((g) => Math.abs(g - 3.0) < 0.3);
+        (nearTie ? nearTies : ffails).push({ t, st, want: text, got: c.text, wantEdits: edits, gotEdits: c.edits,
+          wantSugg: sugg, gotSugg: c.suggestions });
+      }
+    }
+    times.sort((a, b) => a - b);
+    section("corrections", full.length, ffails, {
+      ms_median: Math.round(times[times.length >> 1]), ms_p90: Math.round(times[Math.floor(times.length * 0.9)]),
+      tokens_per_sentence: Math.round((scorer.tokens - tokens0) / full.length),
+      near_ties: nearTies.length, near_tie_examples: nearTies.slice(0, 5),
+    });
+  }
+} catch (e) {
+  res.ok = false;
+  res.error = String(e && e.stack || e);
+  log("ERROR " + res.error);
+}
+log(res.ok ? "ALL OK" : "FAILED");
+await fetch("/result", { method: "POST", body: JSON.stringify(res) });
+</script>
+</body>
+</html>

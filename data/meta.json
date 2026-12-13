@@ -1,0 +1,15 @@
+{
+  "run": "gpt34m-ft3",
+  "license": "CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/)",
+  "copyright": "Copyright (c) 2026 sky0matic (Huardboard)",
+  "vocab_size": 16000,
+  "max_len": 128,
+  "bos": 2,
+  "eos": 3,
+  "sep": 4,
+  "conditional": true,
+  "cond_weight": 0.5,
+  "margin": 3.0,
+  "tokenizer": "tokenizer.model",
+  "sha256": "6e9b3e192f3e"
+}
