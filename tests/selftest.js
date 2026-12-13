@@ -45,5 +45,10 @@ export async function run(t0) {
     res.ok = false;
     res.error = String(e && e.stack || e);
   }
-  await fetch("/result", { method: "POST", body: JSON.stringify(res) });
+  res.isolated = self.crossOriginIsolated;
+  // The console line lets a headless browser check the live site, where /result does not exist.
+  console.log("SELFTEST " + JSON.stringify(res));
+  try {
+    await fetch("/result", { method: "POST", body: JSON.stringify(res) });
+  } catch (e) { /* no tests/serve.py */ }
 }
